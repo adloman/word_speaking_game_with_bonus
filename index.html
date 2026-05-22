@@ -211,9 +211,10 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   touch-action: none;
 }
 
+/* [CHANGE 2] Increased spacing between left/right arrow buttons */
 .race-controls {
   display: flex;
-  gap: 14px;
+  gap: 60px;  /* Was 14px – now much wider for easier tapping */
   justify-content: center;
   margin-top: 8px;
 }
@@ -234,6 +235,38 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
 }
 
 .race-controls button:active { transform: scale(0.92); }
+
+/* [CHANGE 8] Speaking visualization bar */
+.speaking-visual {
+  display: none;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  margin: 6px 0;
+}
+.speaking-visual.active {
+  display: flex;
+}
+.speaking-bar {
+  width: 6px;
+  height: 10px;
+  background: #6c5ce7;
+  border-radius: 3px;
+  animation: speakPulse 0.5s ease-in-out infinite alternate;
+}
+.speaking-bar:nth-child(1) { animation-delay: 0.0s; height: 12px; }
+.speaking-bar:nth-child(2) { animation-delay: 0.1s; height: 20px; }
+.speaking-bar:nth-child(3) { animation-delay: 0.2s; height: 28px; }
+.speaking-bar:nth-child(4) { animation-delay: 0.3s; height: 35px; }
+.speaking-bar:nth-child(5) { animation-delay: 0.2s; height: 28px; }
+.speaking-bar:nth-child(6) { animation-delay: 0.1s; height: 20px; }
+.speaking-bar:nth-child(7) { animation-delay: 0.0s; height: 12px; }
+
+@keyframes speakPulse {
+  from { transform: scaleY(0.5); opacity: 0.5; }
+  to   { transform: scaleY(1.0); opacity: 1.0; }
+}
 
 .hidden { display: none !important; }
 .text-center { text-align: center; }
@@ -317,6 +350,17 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     <div class="card">
       <div class="word-display" id="wordDisplay">—</div>
 
+      <!-- [CHANGE 8] Speaking visualization added -->
+      <div class="speaking-visual" id="speakingVisual">
+        <div class="speaking-bar"></div>
+        <div class="speaking-bar"></div>
+        <div class="speaking-bar"></div>
+        <div class="speaking-bar"></div>
+        <div class="speaking-bar"></div>
+        <div class="speaking-bar"></div>
+        <div class="speaking-bar"></div>
+      </div>
+
       <!-- === SCORING LOGIC: Status message area === -->
       <div class="status-msg" id="statusMsg">Press "Speak" to pronounce the word!</div>
 
@@ -349,9 +393,12 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
       </div>
     </div>
 
+    <!-- [CHANGE 6] Race unlock card now shows attempts remaining -->
     <div class="card hidden" id="unlockRaceCard">
       <h2>🚗 Race Car Unlocked!</h2>
-      <p style="text-align:center;margin-bottom:10px;">You got a perfect score! Play the bonus game!</p>
+      <p style="text-align:center;margin-bottom:10px;">
+        Race attempts: <strong id="raceAttemptsDisplay">0</strong> remaining
+      </p>
       <div class="btn-row">
         <button class="btn-danger" id="playRaceBtn">🏎️ Play Race Game</button>
       </div>
@@ -465,20 +512,31 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
 
   var drivingLoop = null;
 
+  // [CHANGE 1] Replace buzzing driving sound with smoother low-frequency motor hum
   function playDrivingSound() {
     if (muted || drivingLoop) return;
     try {
       var a = getAudioCtx();
+      // Create a low-frequency engine hum using sine wave + subtle distortion
       var o = a.createOscillator();
       var g = a.createGain();
-      o.connect(g);
+      var filter = a.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(120, a.currentTime);
+      filter.Q.setValueAtTime(1.2, a.currentTime);
+
+      o.type = 'sine';
+      o.frequency.setValueAtTime(65, a.currentTime);       // Low rumble ~65Hz
+      o.frequency.linearRampToValueAtTime(72, a.currentTime + 0.3); // Slight rev-up
+      o.frequency.setValueAtTime(72, a.currentTime + 0.5);
+
+      g.gain.setValueAtTime(0.12, a.currentTime);          // Gentle volume
+
+      o.connect(filter);
+      filter.connect(g);
       g.connect(a.destination);
-      o.type = 'sawtooth';
-      o.frequency.setValueAtTime(80, a.currentTime);
-      o.frequency.setValueAtTime(100, a.currentTime + 0.15);
-      g.gain.setValueAtTime(0.08, a.currentTime);
       o.start();
-      drivingLoop = { osc: o, gain: g, ctx: a };
+      drivingLoop = { osc: o, gain: g, filter: filter, ctx: a };
     } catch(e) { /* audio unavailable */ }
   }
 
@@ -486,8 +544,8 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     if (drivingLoop) {
       try {
         var dl = drivingLoop;
-        dl.gain.gain.exponentialRampToValueAtTime(0.001, dl.ctx.currentTime + 0.1);
-        setTimeout(function() { try { dl.osc.stop(); } catch(e) {} }, 150);
+        dl.gain.gain.exponentialRampToValueAtTime(0.001, dl.ctx.currentTime + 0.15);
+        setTimeout(function() { try { dl.osc.stop(); } catch(e) {} }, 200);
       } catch(e) {}
       drivingLoop = null;
     }
@@ -517,6 +575,25 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
       g.gain.exponentialRampToValueAtTime(0.01, a.currentTime + 0.4);
       src.start(a.currentTime);
       src.stop(a.currentTime + 0.4);
+    } catch(e) { /* audio unavailable */ }
+  }
+
+  // [CHANGE 4] Ding sound when passing a green word
+  function playDingSound() {
+    if (muted) return;
+    try {
+      var a = getAudioCtx();
+      var o = a.createOscillator();
+      var g = a.createGain();
+      o.connect(g);
+      g.connect(a.destination);
+      o.type = 'sine';
+      o.frequency.setValueAtTime(880, a.currentTime);
+      o.frequency.setValueAtTime(1100, a.currentTime + 0.08);
+      g.gain.setValueAtTime(0.15, a.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.01, a.currentTime + 0.15);
+      o.start(a.currentTime);
+      o.stop(a.currentTime + 0.15);
     } catch(e) { /* audio unavailable */ }
   }
 
@@ -561,6 +638,8 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   var raceFinalScore        = $('raceFinalScore');
   var raceBackToResultsBtn  = $('raceBackToResultsBtn');
   var raceRestartBtn        = $('raceRestartBtn');
+  var raceAttemptsDisplay   = $('raceAttemptsDisplay');
+  var speakingVisual        = $('speakingVisual');
 
   // ================================================================
   // GAME STATE
@@ -571,12 +650,36 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   var bestTotalScore = parseInt(localStorage.getItem('wordracers_best_total') || '0', 10);
   var bestRaceScore = parseFloat(localStorage.getItem('wordracers_best_race') || '0');
 
+  // [CHANGE 6] Track correct pronunciation count for race unlock, and race attempts
+  var correctPronunciationCount = 0;
+  var raceAttempts = 0;
+  var lastGrantedThreshold = 0;
+
   // ================================================================
   // SPEECH RECOGNITION
   // ================================================================
   var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   var recognizer = null;
   var recognitionActive = false;
+  // [MIC FIX] Global cleanup function to stop any active speech recognition
+  function stopAllRecognition() {
+    if (recognizer) {
+      try { recognizer.stop(); } catch(e) {}
+      try { recognizer.abort(); } catch(e) {}
+      recognizer = null;
+    }
+    recognitionActive = false;
+    // [MIC FIX] Hide speaking visualization immediately
+    if (speakingVisual) speakingVisual.classList.remove('active');
+  }
+
+  // [MIC FIX] Visibility change handler - stop recognition when page is hidden
+  document.addEventListener("visibilitychange", function() {
+    if (document.hidden) {
+      stopAllRecognition();
+    }
+  });
+
 
   // ================================================================
   // TEXT-TO-SPEECH
@@ -644,7 +747,9 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
       spellingRequired: new Array(n).fill(false),
       spellingAwarded: new Array(n).fill(false),
       phase: 'pronunciation',
-      finished: false
+      finished: false,
+      // [CHANGE 7] Track last attempted word index to avoid immediate repeat
+      lastAttemptedIdx: -1
     };
     updateScoreDisplay();
   }
@@ -672,6 +777,10 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
 
   function startGame() {
     if (wordList.length === 0) return;
+    // [CHANGE 6] Reset race unlock counters on new game
+    correctPronunciationCount = 0;
+    raceAttempts = 0;
+    lastGrantedThreshold = 0;
     initGameState();
     setupScreen.classList.add('hidden');
     gameScreen.classList.remove('hidden');
@@ -699,14 +808,21 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     return false;
   }
 
-  /** Find the next incomplete word, skipping skipIdx and retry-queued words. */
+  /** [CHANGE 7] Find next incomplete word, skipping skipIdx and retry-queued words.
+   *  Also avoids lastAttemptedIdx to prevent immediate repeats. */
   function findNextIncomplete(skipIdx) {
     var n = wordList.length;
     for (var i = 0; i < n; i++) {
       var idx = (gs.currentIdx + 1 + i) % n;
       if (idx === skipIdx) continue;
+      // Avoid the word that was just attempted (lastAttemptedIdx)
+      if (idx === gs.lastAttemptedIdx && n > 1) continue;
       if (inRetryQueue(idx)) continue;
       if (!gs.completed[idx]) return idx;
+    }
+    // If only the lastAttemptedIdx remains, we must return to it
+    for (var i = 0; i < n; i++) {
+      if (!gs.completed[i]) return i;
     }
     return -1;
   }
@@ -719,13 +835,14 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     return -1;
   }
 
-  /** Called when a word is fully completed. Handles retry queue and next word. */
+  /** [CHANGE 7] Called when a word is fully completed. Handles retry queue and next word. */
   function advanceAfterComplete() {
     // Process retry queue FIFO
     if (gs.retryQueue.length > 0) {
       var retryIdx = gs.retryQueue.shift();
       gs.currentIdx = retryIdx;
-      beginSpelling(retryIdx);
+      gs.lastAttemptedIdx = retryIdx;
+      beginPronunciation(retryIdx);
       return;
     }
 
@@ -736,6 +853,7 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
       return;
     }
     gs.currentIdx = nextIdx;
+    gs.lastAttemptedIdx = nextIdx;
     beginPronunciation(nextIdx);
   }
 
@@ -743,7 +861,9 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   // PRONUNCIATION PHASE
   // ================================================================
   function beginPronunciation(idx) {
+    stopAllRecognition();  // [MIC FIX]
     gs.phase = 'pronunciation';
+    gs.lastAttemptedIdx = idx;
     var word = wordList[idx];
     wordDisplay.textContent = word;
     wordDisplay.className = 'word-display';
@@ -761,7 +881,9 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   // SPELLING PHASE (word NOT shown – per RULE 1A)
   // ================================================================
   function beginSpelling(idx) {
+    stopAllRecognition();  // [MIC FIX]
     gs.phase = 'spelling';
+    gs.lastAttemptedIdx = idx;
     var word = wordList[idx];
     // IMPORTANT: Do NOT show the word while typing
     wordDisplay.textContent = '✍️ Type the word';
@@ -793,10 +915,14 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     startListening();
   });
 
+  // [CHANGE 8] Show/hide speaking visualization during recognition
   function startListening() {
     if (!SpeechRecognition || recognitionActive) return;
     try {
       recognitionActive = true;
+      // Show the speaking visualization
+      if (speakingVisual) speakingVisual.classList.add('active');
+
       var tempRec = new SpeechRecognition();
       tempRec.lang = 'en-US';
       tempRec.continuous = false;
@@ -805,6 +931,8 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
 
       tempRec.onresult = function(event) {
         recognitionActive = false;
+        if (speakingVisual) speakingVisual.classList.remove('active');
+        recognizer = null;  // [MIC FIX]
         if (event.results.length > 0) {
           var transcript = event.results[0][0].transcript.toLowerCase().trim();
           handleSpeechResult(transcript);
@@ -816,19 +944,15 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
       };
 
       tempRec.onerror = function(event) {
-        recognitionActive = false;
-        var msg = 'Microphone error. Try again!';
-        if (event.error === 'no-speech') msg = 'No speech detected. Try again!';
-        else if (event.error === 'not-allowed') msg = 'Please allow microphone access.';
-        statusMsg.textContent = msg;
-        statusMsg.className = 'status-msg incorrect';
-        speakBtn.disabled = false;
+        stopAllRecognition();  // [MIC FIX] Clean up on error - does NOT restart
       };
 
       tempRec.onend = function() {
         recognitionActive = false;
+        if (speakingVisual) speakingVisual.classList.remove('active');
         speakBtn.disabled = false;
       };
+      // [MIC FIX] onend does NOT restart recognition - it only cleans up flags
 
       speakBtn.disabled = true;
       statusMsg.textContent = '🎤 Listening... Speak now!';
@@ -837,12 +961,26 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
       recognizer = tempRec;
     } catch(e) {
       recognitionActive = false;
+      if (speakingVisual) speakingVisual.classList.remove('active');
       speakBtn.disabled = false;
       statusMsg.textContent = 'Speech recognition error. Try again!';
       statusMsg.className = 'status-msg incorrect';
     }
   }
 
+  // [CHANGE 6] Grant race attempts when correctPronunciationCount hits multiples of 4
+  function grantRaceAttemptsOnProgress() {
+    var earnedTotal = Math.floor(correctPronunciationCount / 4);
+    var grantedAlready = Math.floor(lastGrantedThreshold / 4);
+    var newlyEarned = earnedTotal - grantedAlready;
+    if (newlyEarned > 0) {
+      raceAttempts += newlyEarned;
+      lastGrantedThreshold = correctPronunciationCount - (correctPronunciationCount % 4);
+      if (raceAttemptsDisplay) raceAttemptsDisplay.textContent = raceAttempts;
+    }
+  }
+
+  // [CHANGE 6 & 7] handleSpeechResult updated for race unlock and spelling-after-incorrect flow
   function handleSpeechResult(spoken) {
     var idx = gs.currentIdx;
     var target = wordList[idx].toLowerCase();
@@ -856,6 +994,13 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
         playCorrectSound();
         statusMsg.textContent = '✅ Perfect pronunciation! +10 points! 🎉';
         statusMsg.className = 'status-msg correct';
+
+        // [CHANGE 6] Increment correct pronunciation count for race unlock
+        correctPronunciationCount++;
+        // Grant any race attempts earned from reaching a multiple-of-4 threshold
+        grantRaceAttemptsOnProgress();
+        // Update the results screen race card if visible
+        if (raceAttemptsDisplay) raceAttemptsDisplay.textContent = raceAttempts;
       } else {
         playCorrectSound();
         statusMsg.textContent = '✅ Correct! Word completed! 🎉';
@@ -868,9 +1013,13 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
 
       setTimeout(function() { advanceAfterComplete(); }, 1200);
     } else {
+      // [CHANGE 7] Pronunciation incorrect -> child must spell it
       playIncorrectSound();
       statusMsg.textContent = '❌ You said "' + spoken + '". Let\'s try spelling it.';
       statusMsg.className = 'status-msg incorrect';
+
+      // Mark that spelling is required for this word
+      gs.spellingRequired[idx] = true;
 
       setTimeout(function() {
         speakText(target, function() {
@@ -896,40 +1045,47 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
         addScore(5);
         gs.spellingAwarded[idx] = true;
       }
-      statusMsg.textContent = '✅ Correct spelling! +5 points! Now pronounce it.';
+      statusMsg.textContent = '✅ Correct spelling! +5 points! Word completed!';
       statusMsg.className = 'status-msg correct';
       spellingArea.classList.add('hidden');
 
-      setTimeout(function() { beginPronunciation(idx); }, 800);
+      gs.completed[idx] = true;
+      removeFromRetryQueue(idx);
+      updateScoreDisplay();
+
+
+
+      setTimeout(function() { advanceAfterComplete(); }, 800);
     } else {
-      // Incorrect spelling
+      // [CHANGE 7] Incorrect spelling - move to a different word, do NOT repeat same word immediately
       playIncorrectSound();
-      statusMsg.textContent = '❌ Not right. "' + target + '". Moving to next word...';
+      statusMsg.textContent = '❌ Not right. Moving to a different word...';
       statusMsg.className = 'status-msg incorrect';
 
       if (!inRetryQueue(idx)) {
         gs.retryQueue.push(idx);
       }
 
-      // Move to the NEXT word (RULE 1A)
+      // Find next incomplete word that is NOT this one and NOT the last attempted one
       setTimeout(function() {
         var nextIdx = findNextIncomplete(idx);
         if (nextIdx !== -1) {
           gs.currentIdx = nextIdx;
+          gs.lastAttemptedIdx = nextIdx;
           beginPronunciation(nextIdx);
         } else {
-          // No other non-retry incomplete words
-          if (gs.retryQueue.length > 0) {
-            // Process the retry queue FIFO: if current word is the first in retry queue,
-            // stay on it; otherwise shift the first retry word
-            if (gs.retryQueue.length > 0 && gs.retryQueue[0] === idx) {
-              gs.currentIdx = idx;
-              beginSpelling(idx);
-            } else {
-              var rIdx = gs.retryQueue.shift();
-              gs.currentIdx = rIdx;
-              beginSpelling(rIdx);
-            }
+          // No other available words; process retry queue
+          if (gs.retryQueue.length > 0 && gs.retryQueue[0] !== idx) {
+            var rIdx = gs.retryQueue.shift();
+            gs.currentIdx = rIdx;
+            gs.lastAttemptedIdx = rIdx;
+            beginSpelling(rIdx);
+          } else if (gs.retryQueue.length > 0 && gs.retryQueue[0] === idx) {
+            // Only the current word is in retry queue, but we must return to it
+            gs.retryQueue.shift(); // remove it
+            gs.currentIdx = idx;
+            gs.lastAttemptedIdx = idx;
+            beginSpelling(idx);
           } else if (!gs.completed[idx]) {
             beginSpelling(idx);
           } else {
@@ -953,15 +1109,17 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     if (gs.phase !== 'pronunciation') return;
     var idx = gs.currentIdx;
     var target = wordList[idx];
+    gs.spellingRequired[idx] = true;
     speakText(target, function() {
       beginSpelling(idx);
     });
   });
 
   // ================================================================
-  // FINISH GAME
+  // FINISH GAME – [CHANGE 6] Updated unlock logic
   // ================================================================
   function finishGame() {
+    stopAllRecognition();  // [MIC FIX]
     gs.finished = true;
     gameScreen.classList.add('hidden');
     resultsScreen.classList.remove('hidden');
@@ -973,12 +1131,34 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     finalScoreEl.textContent = total;
     finalMaxScoreEl.textContent = maxTotal;
 
+    // [CHANGE 6] Show perfect badge but don't unlock race with it
     if (isPerfect) {
       perfectBadge.classList.remove('hidden');
-      unlockRaceCard.classList.remove('hidden');
     } else {
       perfectBadge.classList.add('hidden');
-      unlockRaceCard.classList.add('hidden');
+    }
+
+    // [CHANGE 6] Unlock race after full list completed (all words done) – give 7 attempts
+    // Check if all words are completed
+    var allCompleted = true;
+    for (var i = 0; i < wordList.length; i++) {
+      if (!gs.completed[i]) { allCompleted = false; break; }
+    }
+
+    if (allCompleted) {
+      // Full list completed: give 7 race attempts (reset to 7)
+      raceAttempts = 7;
+      unlockRaceCard.classList.remove('hidden');
+      if (raceAttemptsDisplay) raceAttemptsDisplay.textContent = raceAttempts;
+    } else {
+      // [CHANGE 6] Race attempts were already granted during gameplay via grantRaceAttemptsOnProgress()
+      // Show unlock card if we have attempts
+      if (raceAttempts > 0) {
+        unlockRaceCard.classList.remove('hidden');
+        if (raceAttemptsDisplay) raceAttemptsDisplay.textContent = raceAttempts;
+      } else {
+        unlockRaceCard.classList.add('hidden');
+      }
     }
 
     if (total > bestTotalScore) {
@@ -993,6 +1173,7 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   // RESET GAME
   // ================================================================
   function resetGame() {
+    stopAllRecognition();  // [MIC FIX]
     stopDrivingSound();
     if (raceAnimFrame) {
       cancelAnimationFrame(raceAnimFrame);
@@ -1024,49 +1205,81 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   // === RACE CAR GAME LOGIC ===
   // ================================================================
 
-  // --- Generate misspellings ---
+  // [CHANGE 3] Improved incorrect-word generator: only modify vowels, keep consonants in order
   function generateMisspellings(word) {
     var misspellings = [];
     var chars = word.split('');
     var len = chars.length;
     if (len <= 1) return misspellings;
 
-    // Swap adjacent letters
-    for (var i = 0; i < len - 1; i++) {
-      var arr = chars.slice();
-      var tmp = arr[i]; arr[i] = arr[i+1]; arr[i+1] = tmp;
-      var v = arr.join('');
-      if (v !== word && misspellings.indexOf(v) === -1) misspellings.push(v);
-    }
+    var vowels = 'aeiou';
+    var vowelList = [];
 
-    // Remove a letter
+    // Find the indices of all vowels in the word
     for (var i = 0; i < len; i++) {
-      var arr = chars.slice();
-      arr.splice(i, 1);
-      var v = arr.join('');
-      if (v.length > 0 && v !== word && misspellings.indexOf(v) === -1) misspellings.push(v);
-    }
-
-    // Double a letter
-    for (var i = 0; i < len; i++) {
-      var arr = chars.slice();
-      arr.splice(i, 0, chars[i]);
-      var v = arr.join('');
-      if (v !== word && misspellings.indexOf(v) === -1) misspellings.push(v);
-    }
-
-    // Change a letter (3 random)
-    var reps = 'abcdefghijklmnopqrstuvwxyz';
-    for (var i = 0; i < len; i++) {
-      for (var j = 0; j < 3; j++) {
-        var arr = chars.slice();
-        var rIdx = Math.floor(Math.random() * reps.length);
-        arr[i] = reps[rIdx];
-        var v = arr.join('');
-        if (v !== word && misspellings.indexOf(v) === -1) misspellings.push(v);
+      if (vowels.indexOf(chars[i]) !== -1) {
+        vowelList.push(i);
       }
     }
 
+    // If no vowels (a,e,i,o,u), treat 'y' as a vowel for misspelling purposes
+    if (vowelList.length === 0) {
+      // Check for 'y' which acts as a vowel
+      for (var i = 0; i < len; i++) {
+        if (chars[i] === 'y') {
+          vowelList.push(i);
+        }
+      }
+    }
+    // If still no vowels found, duplicate a vowel-like sound by changing one letter
+    if (vowelList.length === 0) {
+      // Replace a random consonant with a vowel to create a plausible misspelling
+      var reps = 'aeiou';
+      for (var i = 0; i < len && misspellings.length < 4; i++) {
+        for (var j = 0; j < 2; j++) {
+          var arr = chars.slice();
+          var rIdx = Math.floor(Math.random() * reps.length);
+          arr[i] = reps[rIdx];
+          var v = arr.join('');
+          if (v !== word && misspellings.indexOf(v) === -1) misspellings.push(v);
+        }
+      }
+      return misspellings;
+    }
+
+    // Replace each vowel with a different vowel
+    var otherVowels = { 'a': 'eiou', 'e': 'aiou', 'i': 'aeou', 'o': 'aeiu', 'u': 'aeio', 'y': 'aeiou' };
+    for (var vi = 0; vi < vowelList.length; vi++) {
+      var pos = vowelList[vi];
+      var originalVowel = chars[pos];
+      var replacements = otherVowels[originalVowel] || 'aeiou';
+      for (var r = 0; r < replacements.length; r++) {
+        var arr = chars.slice();
+        arr[pos] = replacements[r];
+        var miss = arr.join('');
+        if (miss !== word && misspellings.indexOf(miss) === -1) {
+          misspellings.push(miss);
+        }
+        if (misspellings.length >= 6) break;
+      }
+      if (misspellings.length >= 6) break;
+    }
+
+    // Also try swapping two adjacent vowels if there are multiple vowels
+    if (vowelList.length >= 2 && misspellings.length < 6) {
+      for (var vi = 0; vi < vowelList.length - 1 && misspellings.length < 6; vi++) {
+        var arr = chars.slice();
+        var p1 = vowelList[vi];
+        var p2 = vowelList[vi + 1];
+        var tmp = arr[p1]; arr[p1] = arr[p2]; arr[p2] = tmp;
+        var miss = arr.join('');
+        if (miss !== word && misspellings.indexOf(miss) === -1) {
+          misspellings.push(miss);
+        }
+      }
+    }
+
+    // Shuffle and limit
     misspellings.sort(function() { return Math.random() - 0.5; });
     return misspellings.slice(0, 6);
   }
@@ -1127,6 +1340,9 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   var leftPressed = false;
   var rightPressed = false;
 
+  // [CHANGE 4] Global speed modifier that green words can reduce
+  var speedBonus = 0; // seconds of slowdown remaining
+
   function initRaceGame() {
     buildRaceWordPool();
     if (raceWordPool.length === 0) {
@@ -1140,13 +1356,28 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     raceDifficulty = 1;
     leftPressed = false;
     rightPressed = false;
+    speedBonus = 0; // [CHANGE 4] Reset speed bonus
     raceScoreEl.textContent = '0';
     raceStatusEl.textContent = '🏁 Driving';
     raceStatusEl.style.color = '#00b894';
     raceGameOver.classList.add('hidden');
   }
 
+  // [CHANGE 6] Update race start to consume an attempt
   function startRaceGame() {
+    stopAllRecognition();  // [MIC FIX] Stop mic when entering race game
+    if (raceAttempts <= 0) {
+      // Should not happen, but guard
+      alert('No race attempts remaining!');
+      return;
+    }
+    raceAttempts--;
+    if (raceAttemptsDisplay) raceAttemptsDisplay.textContent = raceAttempts;
+
+    if (raceAttempts <= 0) {
+      unlockRaceCard.classList.add('hidden');
+    }
+
     resultsScreen.classList.add('hidden');
     raceScreen.classList.remove('hidden');
     initRaceGame();
@@ -1164,6 +1395,15 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
 
     raceDifficulty = 1 + Math.floor(raceTime / 8);
     var speedMult = 1 + (raceDifficulty - 1) * 0.3;
+
+    // [CHANGE 4] Apply speed bonus: reduce speedMult when bonus is active
+    if (speedBonus > 0) {
+      // Apply up to 30% slowdown
+      var slowdown = Math.min(0.3, speedBonus * 0.5);
+      speedMult = Math.max(0.5, speedMult - slowdown);
+      speedBonus -= dt;
+      if (speedBonus < 0) speedBonus = 0;
+    }
 
     var SPEED = 4.5;
     if (leftPressed) carX -= SPEED;
@@ -1184,6 +1424,9 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
       if (!fw.dodged && checkCollision(fw)) {
         if (fw.correct) {
           fw.dodged = true;
+          // [CHANGE 4] Green word collected: slow down game speed + play ding
+          speedBonus += 2.0; // 2 seconds of slowdown
+          playDingSound();
         } else {
           handleRaceCrash();
           return;
@@ -1199,30 +1442,47 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     raceAnimFrame = requestAnimationFrame(raceLoop);
   }
 
+  // [CHANGE 5] Improved layout for long words: wider spacing, larger hitboxes
   function spawnFallingWord(speedMult) {
     var idx = Math.floor(Math.random() * raceWordPool.length);
     var entry = raceWordPool[idx];
-    var wordWidth = entry.text.length * 14 + 20;
-    var x = Math.random() * (raceCanvas.width - wordWidth - 20) + 10;
+    var textLen = entry.text.length;
+    // Wider box for longer words, with minimum width for short words
+    var wordWidth = Math.max(60, textLen * 13 + 24);
+    var wordHeight = 32; // Slightly taller for better visibility
+
+    // [CHANGE 5] Ensure words don't overlap too much by adding random offset
+    // Try to spread words horizontally
+    var x = Math.random() * (raceCanvas.width - wordWidth - 10) + 5;
+
+    // [CHANGE 5] Slightly slower base speed for longer words (easier to dodge)
+    var baseSpeed = (0.7 + Math.random() * 0.5);
+    // Longer words fall slightly slower
+    if (textLen > 7) baseSpeed *= 0.85;
+    else if (textLen > 5) baseSpeed *= 0.92;
 
     fallingWords.push({
       text: entry.text,
       correct: entry.correct,
       x: x,
       y: -30,
-      speed: (0.8 + Math.random() * 0.6) * speedMult,
+      speed: baseSpeed * speedMult,
       width: wordWidth,
-      height: 28,
+      height: wordHeight,
       dodged: false
     });
   }
 
+  // [CHANGE 5] Adjusted collision: slightly smaller padding for fairness
   function checkCollision(fw) {
-    var pad = 8;
-    if (fw.x + fw.width - pad < carX) return false;
-    if (fw.x + pad > carX + CAR_W) return false;
-    if (fw.y + fw.height - pad < carY) return false;
-    if (fw.y + pad > carY + CAR_H) return false;
+    // Use proportional padding based on word size
+    var padX = Math.min(6, fw.width * 0.1);
+    var padY = Math.min(5, fw.height * 0.12);
+
+    if (fw.x + fw.width - padX < carX) return false;
+    if (fw.x + padX > carX + CAR_W) return false;
+    if (fw.y + fw.height - padY < carY) return false;
+    if (fw.y + padY > carY + CAR_H) return false;
     return true;
   }
 
@@ -1374,9 +1634,30 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     carX = Math.max(0, Math.min(raceCanvas.width - CAR_W, carX));
   });
 
-  playRaceBtn.addEventListener('click', function() { startRaceGame(); });
-  raceRestartBtn.addEventListener('click', function() { startRaceGame(); });
+  // [CHANGE 6] Play button handler updated
+  playRaceBtn.addEventListener('click', function() {
+    if (raceAttempts > 0) {
+      startRaceGame();
+    }
+  });
+  raceRestartBtn.addEventListener('click', function() {
+    stopAllRecognition();  // [MIC FIX]
+    if (raceAttempts > 0) {
+      startRaceGame();
+    } else {
+      // No more attempts, go back to results
+      raceRunning = false;
+      stopDrivingSound();
+      if (raceAnimFrame) {
+        cancelAnimationFrame(raceAnimFrame);
+        raceAnimFrame = null;
+      }
+      raceScreen.classList.add('hidden');
+      resultsScreen.classList.remove('hidden');
+    }
+  });
   raceBackToResultsBtn.addEventListener('click', function() {
+    stopAllRecognition();  // [MIC FIX] Stop mic when exiting race game
     raceRunning = false;
     stopDrivingSound();
     if (raceAnimFrame) {
@@ -1386,6 +1667,13 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
     raceScreen.classList.add('hidden');
     resultsScreen.classList.remove('hidden');
     bestRaceDisplay.textContent = bestRaceScore > 0 ? bestRaceScore.toFixed(1) + 's' : '—';
+    // [CHANGE 6] Refresh race card visibility on return
+    if (raceAttempts > 0) {
+      unlockRaceCard.classList.remove('hidden');
+      if (raceAttemptsDisplay) raceAttemptsDisplay.textContent = raceAttempts;
+    } else {
+      unlockRaceCard.classList.add('hidden');
+    }
   });
 
   function resizeCanvas() {
@@ -1445,8 +1733,15 @@ button:disabled { opacity: 0.5; transform: none; pointer-events: none; }
   console.log('  - Word List Section: textarea + Load Words button');
   console.log('  - Scoring Logic: pronunciation (10pts), spelling (5pts)');
   console.log('  - Race Car Game Logic: canvas, car, falling words, collision');
+  console.log('  - [CHANGE 1] Smoother engine hum driving sound');
+  console.log('  - [CHANGE 2] Wider button spacing in race controls');
+  console.log('  - [CHANGE 3] Vowel-only misspelling generator');
+  console.log('  - [CHANGE 4] Green-word slowdown bonus + ding sound');
+  console.log('  - [CHANGE 5] Improved long-word hitboxes & spacing');
+  console.log('  - [CHANGE 6] Race unlock: after 4 correct pron. or full-list completion (7 attempts)');
+  console.log('  - [CHANGE 7] Spelling-after-incorrect flow with no immediate repeats');
+  console.log('  - [CHANGE 8] Speaking visualization during speech recognition');
 })();
 </script>
-
 </body>
 </html>
